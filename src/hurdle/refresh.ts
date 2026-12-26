@@ -12,6 +12,7 @@ export const SOURCE_URL = "https://raw.githubusercontent.com/johnfoland/nyt-word
 const PUBLISHED_BASE = "https://raw.githubusercontent.com/rbutera/wordle-agent/main/data";
 export const PUBLISHED_URL = `${PUBLISHED_BASE}/past-answers.txt`;
 export const PUBLISHED_META_URL = `${PUBLISHED_BASE}/past-answers.meta.json`;
+export const PUBLISHED_GAMES_URL = `${PUBLISHED_BASE}/past-answers.games.txt`;
 
 const DAY_MS = 86_400_000;
 /** Wordle #0 was the puzzle for 19 June 2021; one game a day since. */
@@ -30,6 +31,8 @@ export interface PastAnswersMeta {
 
 export interface PastAnswers {
   words: string[];
+  /** The answer to every finished puzzle; the index is the game number. */
+  games: string[];
   meta: PastAnswersMeta;
 }
 
@@ -69,18 +72,32 @@ export function parsePlayed(raw: string, now: Date = new Date()): PastAnswers {
   const throughGame = finished[finished.length - 1]![0];
   if (finished.length !== throughGame + 1) throw new Error(`past-answers source has gaps: ${finished.length} games up to #${throughGame}`);
 
-  const words = [...new Set(finished.map(([, word]) => word))].sort();
-  return { words, meta: { throughGame, throughDate: gameDate(throughGame), count: words.length } };
+  const games = finished.map(([, word]) => word);
+  const words = [...new Set(games)].sort();
+  return { words, games, meta: { throughGame, throughDate: gameDate(throughGame), count: words.length } };
 }
 
-/** Checks the list this repo publishes against its meta file. */
-export function parsePublished(rawWords: string, rawMeta: string, now: Date = new Date()): PastAnswers {
+/** Checks the files this repo publishes against each other. */
+export function parsePublished(rawWords: string, rawGames: string, rawMeta: string, now: Date = new Date()): PastAnswers {
   const words = parseWordList(rawWords).map((w) => w.toUpperCase());
   const { throughGame, throughDate, count } = JSON.parse(rawMeta) as PastAnswersMeta;
   if (!Number.isInteger(throughGame) || throughDate !== gameDate(throughGame)) throw new Error("published past answers: bad meta file");
   if (throughDate >= londonDate(now)) throw new Error("published past answers include a puzzle whose day has not finished; refusing them");
   if (words.length === 0 || words.length !== count) throw new Error(`published past answers: ${words.length} words, meta says ${count}`);
-  return { words, meta: { throughGame, throughDate, count } };
+  const games = parseGames(rawGames);
+  if (games.length !== throughGame + 1 || new Set(games).size !== count) throw new Error("published past answers: the games file does not match the list");
+  return { words, games, meta: { throughGame, throughDate, count } };
+}
+
+/** One uppercase word per line, line 1 is game #0. */
+export function parseGames(raw: string): string[] {
+  const games = raw.trim().split(/\r?\n/);
+  if (!games.every((g) => /^[A-Z]{5}$/.test(g))) throw new Error("past-answers games file has a bad line");
+  return games;
+}
+
+export function gamesPathFor(listPath: string): string {
+  return path.join(path.dirname(listPath), `${path.basename(listPath, ".txt")}.games.txt`);
 }
 
 export function metaPathFor(listPath: string): string {
@@ -101,12 +118,12 @@ export interface UpdateResult extends PastAnswersMeta {
   outputPath: string;
 }
 
-/** Fetches, checks, diffs against `outputPath`, and writes the list and its meta file only when changed. */
+/** Fetches, checks, diffs against `outputPath`, and writes the list, games and meta files only when changed. */
 export async function updatePastAnswers(outputPath: string, from: "source" | "published", now: Date = new Date()): Promise<UpdateResult> {
-  const { words, meta } =
+  const { words, games, meta } =
     from === "source"
       ? parsePlayed(await get(SOURCE_URL), now)
-      : parsePublished(await get(PUBLISHED_URL), await get(PUBLISHED_META_URL), now);
+      : parsePublished(await get(PUBLISHED_URL), await get(PUBLISHED_GAMES_URL), await get(PUBLISHED_META_URL), now);
 
   const list = Bun.file(outputPath);
   const metaPath = metaPathFor(outputPath);
@@ -122,8 +139,12 @@ export async function updatePastAnswers(outputPath: string, from: "source" | "pu
   const nextMeta = JSON.stringify(meta, null, 2) + "\n";
   const wordsChanged = added.length > 0 || removed.length > 0;
   const metaChanged = !(await metaFile.exists()) || (await metaFile.text()) !== nextMeta;
+  const gamesPath = gamesPathFor(outputPath);
+  const nextGames = games.join("\n") + "\n";
+  const gamesChanged = !(await Bun.file(gamesPath).exists()) || (await Bun.file(gamesPath).text()) !== nextGames;
   if (wordsChanged) await Bun.write(outputPath, words.join("\n") + "\n");
+  if (gamesChanged) await Bun.write(gamesPath, nextGames);
   if (metaChanged) await Bun.write(metaPath, nextMeta);
 
-  return { ...meta, total: words.length, added, removed, changed: wordsChanged || metaChanged, outputPath };
+  return { ...meta, total: words.length, added, removed, changed: wordsChanged || gamesChanged || metaChanged, outputPath };
 }

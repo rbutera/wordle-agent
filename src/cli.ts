@@ -4,11 +4,12 @@ import path from "node:path";
 import type { Board } from "./board.ts";
 import { WordleError, WordleSession } from "./browser/session.ts";
 import { DEFAULT_CONFIG_PATH, loadConfig, type Config } from "./config.ts";
-import { buildCandidateAnswers, loadPastAnswers, loadWords } from "./hurdle/data.ts";
+import { buildCandidateAnswers, loadPastAnswers, loadPastGames, loadWords } from "./hurdle/data.ts";
 import { updatePastAnswers } from "./hurdle/refresh.ts";
-import { constraintsFromRows, suggest } from "./hurdle/suggest.ts";
+import { reuseModel } from "./hurdle/prior.ts";
+import { constraintsFromRows, suggest, type UsedWords } from "./hurdle/suggest.ts";
 import { parseGreenFlag, parseGreyFlag, parseYellowFlag } from "./hurdle/flags.ts";
-import { buildReport, formatError, formatReport, type HurdleReport } from "./output.ts";
+import { buildReport, formatError, formatReport, formatSuggestions, type HurdleReport } from "./output.ts";
 
 const USAGE = `wordle-agent — play today's NYT Wordle from the command line
 
@@ -26,7 +27,9 @@ Options:
   --json / --pretty                  Output format (default: json)
   --no-hurdle                        Skip Hurdle suggestions
   --max <n>                          Number of suggestions (default: 20)
-  --include-past                     Keep past Wordle answers in the candidate pool
+  --exclude-past                     Drop words that have been an answer before
+  --include-past                     Treat them like any other word
+                                     (default: keep them, weighted by how often NYT reuses answers)
   --config <path>                    Config file (default: ${DEFAULT_CONFIG_PATH})
   --profile <dir>                    Browser profile directory
   --timeout <ms>                     Time budget for the board to appear
@@ -39,7 +42,7 @@ solve flags (Hurdle syntax, positions are 1-indexed):
   --grey bcd         Absent letters
 
 Environment: WORDLE_AGENT_CONFIG, WORDLE_AGENT_HURDLE, WORDLE_AGENT_MAX_SUGGESTIONS,
-  WORDLE_AGENT_EXCLUDE_PAST_ANSWERS, WORDLE_AGENT_PROFILE_DIR, WORDLE_AGENT_URL,
+  WORDLE_AGENT_PAST_ANSWERS, WORDLE_AGENT_PROFILE_DIR, WORDLE_AGENT_URL,
   WORDLE_AGENT_TIMEOUT_MS, WORDLE_AGENT_BACKEND, WORDLE_AGENT_FORMAT, WORDLE_AGENT_PAGE_CONSOLE
 `;
 
@@ -55,6 +58,7 @@ export async function main(argv: string[]): Promise<number> {
       "no-hurdle": { type: "boolean" },
       max: { type: "string" },
       "include-past": { type: "boolean" },
+      "exclude-past": { type: "boolean" },
       config: { type: "string" },
       profile: { type: "string" },
       timeout: { type: "string" },
@@ -79,7 +83,7 @@ export async function main(argv: string[]): Promise<number> {
       hurdle: {
         enabled: values["no-hurdle"] ? false : values.hurdle ? true : undefined,
         maxSuggestions: values.max !== undefined ? Number(values.max) : undefined,
-        excludePastAnswers: values["include-past"] ? false : undefined,
+        pastAnswers: values["exclude-past"] ? "exclude" : values["include-past"] ? "include" : undefined,
       },
       browser: {
         profileDir: values.profile,
@@ -125,10 +129,10 @@ export async function main(argv: string[]): Promise<number> {
           yellows: values.yellow !== undefined ? parseYellowFlag(values.yellow) : [],
           greys: values.grey !== undefined ? parseGreyFlag(values.grey) : [],
         };
-        const pool = await candidatePool(config);
-        const { total, suggestions } = suggest(pool, constraints, config.hurdle.maxSuggestions);
-        const out = { ok: true, constraints, matching: total, suggestions };
-        print(fmt === "json" ? JSON.stringify(out, null, 2) : `${total} candidates\n  ${suggestions.map((s) => s.word).join("  ")}`);
+        const { pool, used } = await candidates(config);
+        const { total, usedBefore, suggestions } = suggest(pool, constraints, config.hurdle.maxSuggestions, used);
+        const out = { ok: true, constraints, matching: total, usedBefore, suggestions };
+        print(fmt === "json" ? JSON.stringify(out, null, 2) : `${total} candidates, ${usedBefore} used before\n  ${formatSuggestions(suggestions)}`);
         return 0;
       }
 
@@ -186,17 +190,23 @@ async function withSession(config: Config, fn: (s: WordleSession) => Promise<num
   return await fn(session);
 }
 
-async function candidatePool(config: Config): Promise<string[]> {
+async function candidates(config: Config): Promise<{ pool: string[]; used: UsedWords }> {
   const words = loadWords();
-  if (!config.hurdle.excludePastAnswers) return words;
-  return buildCandidateAnswers(words, await loadPastAnswers(config.hurdle.pastAnswersPath));
+  if (config.hurdle.pastAnswers === "exclude") {
+    return { pool: buildCandidateAnswers(words, await loadPastAnswers(config.hurdle.pastAnswersPath)), used: new Map() };
+  }
+  const { used } = reuseModel(await loadPastGames(config.hurdle.pastAnswersPath), words);
+  const pool = [...new Set([...words, ...used.keys()])];
+  if (config.hurdle.pastAnswers === "weigh") return { pool, used };
+  return { pool, used: new Map([...used].map(([word, u]) => [word, { ...u, weight: 1 }])) };
 }
 
 async function hurdleFor(board: Board, config: Config): Promise<HurdleReport | undefined> {
   if (!config.hurdle.enabled || board.status !== "IN_PROGRESS") return undefined;
   const constraints = constraintsFromRows(board.rows);
-  const { total, suggestions } = suggest(await candidatePool(config), constraints, config.hurdle.maxSuggestions);
-  return { constraints, matching: total, suggestions };
+  const { pool, used } = await candidates(config);
+  const { total, usedBefore, suggestions } = suggest(pool, constraints, config.hurdle.maxSuggestions, used);
+  return { constraints, matching: total, usedBefore, suggestions };
 }
 
 function print(text: string, toStderr = false): void {

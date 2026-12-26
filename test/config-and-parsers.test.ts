@@ -39,6 +39,17 @@ describe("config", () => {
     expect(config.output.format).toBe("json");
   });
 
+  it("weighs past answers by default and honours the old on/off setting", async () => {
+    const mode = async (env: Record<string, string>, configPath = "/nonexistent") => (await loadConfig({ configPath, env })).config.hurdle.pastAnswers;
+    expect(await mode({})).toBe("weigh");
+    expect(await mode({ WORDLE_AGENT_PAST_ANSWERS: "exclude" })).toBe("exclude");
+    expect(await mode({ WORDLE_AGENT_EXCLUDE_PAST_ANSWERS: "false" })).toBe("include");
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "wa-")), "config.json");
+    writeFileSync(file, JSON.stringify({ hurdle: { excludePastAnswers: true } }));
+    expect(await mode({}, file)).toBe("exclude");
+    await expect(mode({ WORDLE_AGENT_PAST_ANSWERS: "maybe" })).rejects.toThrow(/pastAnswers/);
+  });
+
   it("rejects bad values", async () => {
     await expect(loadConfig({ configPath: "/nonexistent", env: {}, flags: { output: { format: "yaml" as never } } })).rejects.toThrow(/output.format/);
   });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gameDate, londonDate, metaPathFor, parsePlayed, parsePublished, updatePastAnswers } from "../src/hurdle/refresh.ts";
+import { gameDate, gamesPathFor, londonDate, metaPathFor, parsePlayed, parsePublished, updatePastAnswers } from "../src/hurdle/refresh.ts";
 
 // Made-up words; games 0..4 are 19 to 23 June 2021.
 const WORDS = ["zzaaa", "ZZBBB", "ZZCCC", "ZZAAA", "ZZDDD"];
@@ -18,12 +18,14 @@ describe("parsePlayed", () => {
   it("sorts, uppercases and dedupes repeats", () => {
     expect(parsePlayed(source(), at("2021-07-01T12:00:00Z"))).toEqual({
       words: ["ZZAAA", "ZZBBB", "ZZCCC", "ZZDDD"],
+      games: ["ZZAAA", "ZZBBB", "ZZCCC", "ZZAAA", "ZZDDD"],
       meta: { throughGame: 4, throughDate: "2021-06-23", count: 4 },
     });
   });
 
   it("drops today's and future answers", () => {
-    const { words, meta } = parsePlayed(source(), at("2021-06-21T12:00:00Z"));
+    const { words, games, meta } = parsePlayed(source(), at("2021-06-21T12:00:00Z"));
+    expect(games).toEqual(["ZZAAA", "ZZBBB"]);
     expect(words).toEqual(["ZZAAA", "ZZBBB"]);
     expect(meta.throughDate).toBe("2021-06-20");
   });
@@ -47,15 +49,17 @@ describe("parsePlayed", () => {
 
 describe("parsePublished", () => {
   const meta = JSON.stringify({ throughGame: 2, throughDate: "2021-06-21", count: 2 });
+  const games = "ZZBBB\nZZAAA\nZZBBB\n";
 
   it("accepts a list that matches its meta file", () => {
-    expect(parsePublished("ZZAAA\nZZBBB\n", meta, at("2021-06-22T12:00:00Z")).words).toEqual(["ZZAAA", "ZZBBB"]);
+    expect(parsePublished("ZZAAA\nZZBBB\n", games, meta, at("2021-06-22T12:00:00Z")).words).toEqual(["ZZAAA", "ZZBBB"]);
   });
 
   it("refuses an unfinished day, a wrong count and a wrong date", () => {
-    expect(() => parsePublished("ZZAAA\nZZBBB\n", meta, at("2021-06-21T12:00:00Z"))).toThrow(/not finished/);
-    expect(() => parsePublished("ZZAAA\n", meta, at("2021-06-22T12:00:00Z"))).toThrow(/meta says 2/);
-    expect(() => parsePublished("ZZAAA\nZZBBB\n", meta.replace("06-21", "06-20"), at("2021-06-22T12:00:00Z"))).toThrow(/bad meta/);
+    expect(() => parsePublished("ZZAAA\nZZBBB\n", games, meta, at("2021-06-21T12:00:00Z"))).toThrow(/not finished/);
+    expect(() => parsePublished("ZZAAA\n", games, meta, at("2021-06-22T12:00:00Z"))).toThrow(/meta says 2/);
+    expect(() => parsePublished("ZZAAA\nZZBBB\n", games, meta.replace("06-21", "06-20"), at("2021-06-22T12:00:00Z"))).toThrow(/bad meta/);
+    expect(() => parsePublished("ZZAAA\nZZBBB\n", games + "ZZCCC\n", meta, at("2021-06-22T12:00:00Z"))).toThrow(/games file does not match/);
   });
 });
 
@@ -78,6 +82,7 @@ describe("updatePastAnswers", () => {
     const second = await updatePastAnswers(out, "source", now); // game 3 repeats game 0
     expect(second).toMatchObject({ changed: true, added: [], removed: [], throughDate: "2021-06-22" });
     expect(readFileSync(out, "utf8")).toBe("ZZAAA\nZZBBB\nZZCCC\n");
+    expect(readFileSync(gamesPathFor(out), "utf8")).toBe("ZZAAA\nZZBBB\nZZCCC\nZZAAA\n");
     expect(JSON.parse(readFileSync(metaPathFor(out), "utf8")).throughGame).toBe(3);
     expect((await updatePastAnswers(out, "source", now)).changed).toBe(false);
   });

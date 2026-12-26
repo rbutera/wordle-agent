@@ -6,8 +6,11 @@ export interface Config {
   hurdle: {
     /** Attach Hurdle candidate suggestions to status/guess output. */
     enabled: boolean;
-    /** Drop words that have already been a Wordle answer. */
-    excludePastAnswers: boolean;
+    /**
+     * Words that have already been an answer: "weigh" them by how often NYT
+     * reuses answers, "exclude" them, or "include" them like any other word.
+     */
+    pastAnswers: "weigh" | "exclude" | "include";
     /** How many ranked suggestions to include. */
     maxSuggestions: number;
     /** Path to a refreshed past-answers.txt (written by `update-answers`). */
@@ -44,7 +47,7 @@ export function defaultConfig(): Config {
   return {
     hurdle: {
       enabled: true,
-      excludePastAnswers: true,
+      pastAnswers: "weigh",
       maxSuggestions: 20,
       pastAnswersPath: path.join(DEFAULT_DATA_DIR, "past-answers.txt"),
     },
@@ -79,6 +82,11 @@ function stripUndefined<T extends object | undefined>(obj: T): Partial<NonNullab
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<NonNullable<T>>;
 }
 
+/** The old on/off setting `excludePastAnswers`. */
+function fromLegacy(exclude: boolean | undefined): Config["hurdle"]["pastAnswers"] | undefined {
+  return exclude === undefined ? undefined : exclude ? "exclude" : "include";
+}
+
 /** Env overrides, e.g. WORDLE_AGENT_HURDLE=false, WORDLE_AGENT_PROFILE_DIR=/tmp/p. */
 export function configFromEnv(env: Record<string, string | undefined> = process.env): DeepPartial<Config> {
   const bool = (v?: string) => (v === undefined ? undefined : !/^(0|false|no|off)$/i.test(v));
@@ -86,7 +94,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
   return {
     hurdle: {
       enabled: bool(env.WORDLE_AGENT_HURDLE),
-      excludePastAnswers: bool(env.WORDLE_AGENT_EXCLUDE_PAST_ANSWERS),
+      pastAnswers: (env.WORDLE_AGENT_PAST_ANSWERS as Config["hurdle"]["pastAnswers"] | undefined) ?? fromLegacy(bool(env.WORDLE_AGENT_EXCLUDE_PAST_ANSWERS)),
       maxSuggestions: num(env.WORDLE_AGENT_MAX_SUGGESTIONS),
       pastAnswersPath: env.WORDLE_AGENT_PAST_ANSWERS_PATH,
     },
@@ -128,7 +136,8 @@ export async function loadConfig(opts: {
     } catch (err) {
       throw new Error(`Could not parse config at ${filePath}: ${(err as Error).message}`);
     }
-    config = mergeConfig(config, parsed);
+    const { excludePastAnswers, ...hurdle } = (parsed.hurdle ?? {}) as Partial<Config["hurdle"]> & { excludePastAnswers?: boolean };
+    config = mergeConfig(config, { ...parsed, hurdle: { ...hurdle, pastAnswers: hurdle.pastAnswers ?? fromLegacy(excludePastAnswers) } });
     configPath = filePath;
   }
 
@@ -145,6 +154,9 @@ function validate(c: Config): void {
   }
   if (!["webkit", "chrome"].includes(c.browser.backend)) {
     throw new Error(`browser.backend must be "webkit" or "chrome", got "${c.browser.backend}"`);
+  }
+  if (!["weigh", "exclude", "include"].includes(c.hurdle.pastAnswers)) {
+    throw new Error(`hurdle.pastAnswers must be "weigh", "exclude" or "include", got "${c.hurdle.pastAnswers}"`);
   }
   if (!(c.hurdle.maxSuggestions >= 0)) {
     throw new Error(`hurdle.maxSuggestions must be a non-negative number`);

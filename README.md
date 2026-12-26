@@ -86,7 +86,9 @@ Output is JSON by default. Add `--pretty` for the human view above.
                      "yellows": [ { "letter": "s", "notAt": [4] }, { "letter": "t", "notAt": [0] } ],
                      "greys": ["a", "e", "r"] },
     "matching": 30,
-    "suggestions": [ { "word": "silty", "score": 137 }, /* ... */ ]
+    "usedBefore": 9,                 // how many of those have been an answer before
+    "suggestions": [ { "word": "silty", "score": 137 },
+                     { "word": "<a used word>", "score": 115.4, "lastUsed": "<YYYY-MM-DD>" }, /* ... */ ]
   }
 }
 ```
@@ -124,7 +126,7 @@ Config file: `~/.config/wordle-agent/config.json` (override the path with `--con
 {
   "hurdle": {
     "enabled": true,
-    "excludePastAnswers": true,
+    "pastAnswers": "weigh",
     "maxSuggestions": 20,
     "pastAnswersPath": "~/.local/share/wordle-agent/past-answers.txt"
   },
@@ -145,7 +147,7 @@ Config file: `~/.config/wordle-agent/config.json` (override the path with `--con
 | Setting | Env | Flag | Notes |
 | --- | --- | --- | --- |
 | `hurdle.enabled` | `WORDLE_AGENT_HURDLE` | `--no-hurdle` / `--hurdle` | On by default. |
-| `hurdle.excludePastAnswers` | `WORDLE_AGENT_EXCLUDE_PAST_ANSWERS` | `--include-past` | Past answers are dropped from the pool. NYT has reused some since February 2026, so if nothing matches, retry with `--include-past`. |
+| `hurdle.pastAnswers` | `WORDLE_AGENT_PAST_ANSWERS` | `--exclude-past` / `--include-past` | `weigh` (default), `exclude` (the old behaviour) or `include`. See [Used words](#used-words). The old `excludePastAnswers` setting still works. |
 | `hurdle.maxSuggestions` | `WORDLE_AGENT_MAX_SUGGESTIONS` | `--max <n>` | |
 | `hurdle.pastAnswersPath` | `WORDLE_AGENT_PAST_ANSWERS_PATH` | | Written by `update-answers`; overrides the bundled list when present. |
 | `browser.profileDir` | `WORDLE_AGENT_PROFILE_DIR` | `--profile <dir>` | Separate profiles are separate anonymous games. |
@@ -164,9 +166,28 @@ The solver is a port of `@hurdle/core` from the [Hurdle](https://github.com/rbut
 
 Across guesses the required count of a letter is the maximum seen in any single guess, not the sum.
 
+### Used words
+
+NYT has reused old answers since February 2026, on about one day in ten. So a word that has been an answer before stays a candidate with a lower weight, and the output shows when it was last used.
+
+The weights are computed on each run from `data/past-answers.games.txt` (`src/hurdle/prior.ts`):
+
+- **Reuse rate:** the share of the last 365 puzzles that reused an answer.
+- **Age:** used words are split into five equal groups by how long ago they last appeared, and each group gets the share of reuses it has produced. Of the first 34 reuses, 32 came from the oldest fifth. Those words now weigh nearly as much as an unused word; the rest weigh very little.
+
+`bun scripts/backtest.ts` replays every finished day since 1 February 2026, using only what was known before each day. With `tares` first and the top suggestion after that, to 24 December 2026:
+
+| Used words | Solved in six | Average guesses, a loss counted as 7 | Days it could never win |
+| --- | --- | --- | --- |
+| `exclude` (old) | 284 of 327 | 4.04 | 39 |
+| `include` | 318 of 327 | 4.03 | 5 |
+| `weigh` (new) | 319 of 327 | 3.74 | 5 |
+
+The last 5 days had answers that were new and missing from the word list.
+
 ### Past answers
 
-A daily GitHub Actions job (12:20 UTC) rebuilds `data/past-answers.txt` from [johnfoland/nyt-wordle-played](https://github.com/johnfoland/nyt-wordle-played), a CC0 dataset that adds a puzzle only once its day has ended in every time zone. This job checks again: a puzzle whose day has not finished in London is dropped. `data/past-answers.meta.json` says which puzzle the list runs through.
+A daily GitHub Actions job (12:20 UTC) rebuilds `data/past-answers.txt` from [johnfoland/nyt-wordle-played](https://github.com/johnfoland/nyt-wordle-played), a CC0 dataset that adds a puzzle only once its day has ended in every time zone. This job checks again: a puzzle whose day has not finished in London is dropped. `data/past-answers.meta.json` says which puzzle the list runs through, and `data/past-answers.games.txt` has one answer per line in puzzle order (line 1 is #0, 19 June 2021).
 
 This repo's file is the one source of truth. [Hurdle](https://github.com/rbutera/hurdle) copies it, and so does `wordle-agent update-answers`, which writes to your data dir and overrides the list built into the binary.
 

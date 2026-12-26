@@ -2,6 +2,7 @@
 import type { Row } from "../board.ts";
 import type { Constraints, YellowConstraint } from "./constraints.ts";
 import { emptyConstraints } from "./constraints.ts";
+import type { UsedWord } from "./prior.ts";
 import { applyConstraints } from "./query.ts";
 
 /**
@@ -85,7 +86,14 @@ export function constraintsFromRows(rows: Row[]): Constraints {
 export interface Suggestion {
   word: string;
   score: number;
+  /** Set when the word has been an answer before: the date it last was. */
+  lastUsed?: string;
 }
+
+/** Used words by lowercase word; anything missing is an unused word of weight 1. */
+export type UsedWords = ReadonlyMap<string, UsedWord>;
+
+const NONE: UsedWords = new Map();
 
 /**
  * Filters the pool and ranks survivors by how much of the remaining pool each
@@ -93,20 +101,31 @@ export interface Suggestion {
  * frequency among the candidates. A cheap heuristic, not entropy, but it
  * pushes common-letter, no-repeat words to the top which is what you want.
  */
-export function suggest(pool: string[], constraints: Constraints, limit: number): { total: number; suggestions: Suggestion[] } {
+export function suggest(
+  pool: string[],
+  constraints: Constraints,
+  limit: number,
+  used: UsedWords = NONE,
+): { total: number; usedBefore: number; suggestions: Suggestion[] } {
   const matches = applyConstraints(pool, constraints);
-  const suggestions = rank(matches).slice(0, Math.max(0, limit));
-  return { total: matches.length, suggestions };
+  const suggestions = rank(matches, used).slice(0, Math.max(0, limit));
+  return { total: matches.length, usedBefore: matches.filter((w) => used.has(w)).length, suggestions };
 }
 
-export function rank(words: string[]): Suggestion[] {
+/**
+ * Each word counts towards the letter frequencies by its weight, and its own
+ * score is multiplied by its weight. With no used words this is plain counting.
+ */
+export function rank(words: string[], used: UsedWords = NONE): Suggestion[] {
+  const weightOf = (w: string) => used.get(w)?.weight ?? 1;
   const overall = new Map<string, number>();
   const positional = Array.from({ length: 5 }, () => new Map<string, number>());
   for (const w of words) {
-    for (const ch of new Set(w)) overall.set(ch, (overall.get(ch) ?? 0) + 1);
+    const weight = weightOf(w);
+    for (const ch of new Set(w)) overall.set(ch, (overall.get(ch) ?? 0) + weight);
     for (let i = 0; i < 5; i++) {
       const ch = w[i]!;
-      positional[i]!.set(ch, (positional[i]!.get(ch) ?? 0) + 1);
+      positional[i]!.set(ch, (positional[i]!.get(ch) ?? 0) + weight);
     }
   }
   const scored = words.map((word) => {
@@ -120,7 +139,9 @@ export function rank(words: string[]): Suggestion[] {
         seen.add(ch);
       }
     }
-    return { word, score };
+    const before = used.get(word);
+    return { word, score: score * weightOf(word), ...(before ? { lastUsed: before.lastUsed } : {}) };
   });
-  return scored.sort((a, b) => b.score - a.score || a.word.localeCompare(b.word));
+  scored.sort((a, b) => b.score - a.score || a.word.localeCompare(b.word));
+  return scored.map((s) => ({ ...s, score: Math.round(s.score * 10) / 10 }));
 }

@@ -1,7 +1,9 @@
 // Word data. The bundled lists ship inside the binary via Bun text imports;
 // a user-local past-answers.txt (refreshed by `update-answers`) takes precedence.
 import bundledWords from "../../data/words.txt" with { type: "text" };
+import bundledGames from "../../data/past-answers.games.txt" with { type: "text" };
 import bundledPastAnswers from "../../data/past-answers.txt" with { type: "text" };
+import { gamesPathFor, parseGames } from "./refresh.ts";
 
 const FIVE_LOWER = /^[a-z]{5}$/;
 
@@ -28,6 +30,18 @@ export async function loadPastAnswers(overridePath?: string): Promise<string[]> 
     if (await file.exists()) return parseWordList(await file.text());
   }
   return parseWordList(bundledPastAnswers);
+}
+
+/**
+ * Loads the answer to every finished puzzle, in order. Uses the games file
+ * beside `overridePath` if there is one, otherwise the bundled snapshot.
+ */
+export async function loadPastGames(overridePath?: string): Promise<string[]> {
+  if (overridePath) {
+    const file = Bun.file(gamesPathFor(overridePath));
+    if (await file.exists()) return parseGames(await file.text());
+  }
+  return parseGames(bundledGames);
 }
 
 /**
