@@ -88,6 +88,8 @@ export interface Suggestion {
   score: number;
   /** Set when the word has been an answer before: the date it last was. */
   lastUsed?: string;
+  /** Set when the game accepts the word but it is not in the ordinary word list. */
+  rare?: true;
 }
 
 /** Used words by lowercase word; anything missing is an unused word of weight 1. */
@@ -100,16 +102,28 @@ const NONE: UsedWords = new Map();
  * one "covers": sum over its distinct letters of positional and overall
  * frequency among the candidates. A cheap heuristic, not entropy, but it
  * pushes common-letter, no-repeat words to the top which is what you want.
+ *
+ * `guesses` is everything the game accepts. Those outside the pool are "rare":
+ * always listed after the pool, with score 0, and never part of its letter
+ * counts, so they cannot change the order of likelier words.
  */
 export function suggest(
   pool: string[],
   constraints: Constraints,
   limit: number,
   used: UsedWords = NONE,
-): { total: number; usedBefore: number; suggestions: Suggestion[] } {
+  guesses: string[] = [],
+): { total: number; usedBefore: number; rare: number; suggestions: Suggestion[] } {
   const matches = applyConstraints(pool, constraints);
-  const suggestions = rank(matches, used).slice(0, Math.max(0, limit));
-  return { total: matches.length, usedBefore: matches.filter((w) => used.has(w)).length, suggestions };
+  const inPool = new Set(pool);
+  const rare = applyConstraints(guesses.filter((w) => !inPool.has(w)), constraints);
+  const ranked = [...rank(matches, used), ...rank(rare).map((s) => ({ ...s, score: 0, rare: true as const }))];
+  return {
+    total: matches.length,
+    usedBefore: matches.filter((w) => used.has(w)).length,
+    rare: rare.length,
+    suggestions: ranked.slice(0, Math.max(0, limit)),
+  };
 }
 
 /**

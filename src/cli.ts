@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Board } from "./board.ts";
 import { WordleError, WordleSession } from "./browser/session.ts";
 import { DEFAULT_CONFIG_PATH, loadConfig, type Config } from "./config.ts";
-import { buildCandidateAnswers, loadPastAnswers, loadPastGames, loadWords } from "./hurdle/data.ts";
+import { buildCandidateAnswers, loadGuesses, loadPastAnswers, loadPastGames, loadWords } from "./hurdle/data.ts";
 import { updatePastAnswers } from "./hurdle/refresh.ts";
 import { reuseModel } from "./hurdle/prior.ts";
 import { constraintsFromRows, suggest, type UsedWords } from "./hurdle/suggest.ts";
@@ -129,10 +129,10 @@ export async function main(argv: string[]): Promise<number> {
           yellows: values.yellow !== undefined ? parseYellowFlag(values.yellow) : [],
           greys: values.grey !== undefined ? parseGreyFlag(values.grey) : [],
         };
-        const { pool, used } = await candidates(config);
-        const { total, usedBefore, suggestions } = suggest(pool, constraints, config.hurdle.maxSuggestions, used);
-        const out = { ok: true, constraints, matching: total, usedBefore, suggestions };
-        print(fmt === "json" ? JSON.stringify(out, null, 2) : `${total} candidates, ${usedBefore} used before\n  ${formatSuggestions(suggestions)}`);
+        const { pool, used, guesses } = await candidates(config);
+        const { total, usedBefore, rare, suggestions } = suggest(pool, constraints, config.hurdle.maxSuggestions, used, guesses);
+        const out = { ok: true, constraints, matching: total, usedBefore, rare, suggestions };
+        print(fmt === "json" ? JSON.stringify(out, null, 2) : `${total} candidates, ${usedBefore} used before, plus ${rare} rare\n  ${formatSuggestions(suggestions)}`);
         return 0;
       }
 
@@ -190,23 +190,24 @@ async function withSession(config: Config, fn: (s: WordleSession) => Promise<num
   return await fn(session);
 }
 
-async function candidates(config: Config): Promise<{ pool: string[]; used: UsedWords }> {
+async function candidates(config: Config): Promise<{ pool: string[]; used: UsedWords; guesses: string[] }> {
   const words = loadWords();
   if (config.hurdle.pastAnswers === "exclude") {
-    return { pool: buildCandidateAnswers(words, await loadPastAnswers(config.hurdle.pastAnswersPath)), used: new Map() };
+    return { pool: buildCandidateAnswers(words, await loadPastAnswers(config.hurdle.pastAnswersPath)), used: new Map(), guesses: [] };
   }
   const { used } = reuseModel(await loadPastGames(config.hurdle.pastAnswersPath), words);
   const pool = [...new Set([...words, ...used.keys()])];
-  if (config.hurdle.pastAnswers === "weigh") return { pool, used };
-  return { pool, used: new Map([...used].map(([word, u]) => [word, { ...u, weight: 1 }])) };
+  const guesses = loadGuesses();
+  if (config.hurdle.pastAnswers === "weigh") return { pool, used, guesses };
+  return { pool, used: new Map([...used].map(([word, u]) => [word, { ...u, weight: 1 }])), guesses };
 }
 
 async function hurdleFor(board: Board, config: Config): Promise<HurdleReport | undefined> {
   if (!config.hurdle.enabled || board.status !== "IN_PROGRESS") return undefined;
   const constraints = constraintsFromRows(board.rows);
-  const { pool, used } = await candidates(config);
-  const { total, usedBefore, suggestions } = suggest(pool, constraints, config.hurdle.maxSuggestions, used);
-  return { constraints, matching: total, usedBefore, suggestions };
+  const { pool, used, guesses } = await candidates(config);
+  const { total, usedBefore, rare, suggestions } = suggest(pool, constraints, config.hurdle.maxSuggestions, used, guesses);
+  return { constraints, matching: total, usedBefore, rare, suggestions };
 }
 
 function print(text: string, toStderr = false): void {

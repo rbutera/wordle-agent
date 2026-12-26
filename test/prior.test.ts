@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { reuseModel } from "../src/hurdle/prior.ts";
 import { rank, suggest } from "../src/hurdle/suggest.ts";
+import { loadGuesses, loadPastGames } from "../src/hurdle/data.ts";
 import { emptyConstraints } from "../src/hurdle/constraints.ts";
 
 /** Distinct made-up words: zaaaa, zbaaa, ... */
@@ -56,5 +57,31 @@ describe("ranking with used words", () => {
 
   it("still offers a used word when it is all that is left", () => {
     expect(rank(["moist"], used).map((s) => s.word)).toEqual(["moist"]);
+  });
+});
+
+describe("rare words", () => {
+  const pool = ["hoist", "joist", "moist"];
+  const guesses = ["foist", "joist", "roist", "zzzzz"];
+
+  it("come after the whole pool, flagged, and are counted apart", () => {
+    const out = suggest(pool, { ...emptyConstraints(), greys: ["z"] }, 10, new Map(), guesses);
+    expect([out.total, out.rare]).toEqual([3, 2]);
+    expect(out.suggestions.map((s) => s.rare ?? false)).toEqual([false, false, false, true, true]);
+  });
+
+  it("never change the order or scores of the pool", () => {
+    const alone = suggest(pool, emptyConstraints(), 3).suggestions;
+    expect(suggest(pool, emptyConstraints(), 3, new Map(), loadGuesses()).suggestions).toEqual(alone);
+  });
+
+  it("are offered when nothing else fits", () => {
+    const out = suggest(pool, { ...emptyConstraints(), greens: ["f", null, null, null, null] }, 5, new Map(), guesses);
+    expect(out.suggestions).toEqual([{ word: "foist", score: 0, rare: true }]);
+  });
+
+  it("the guess list covers every past answer", async () => {
+    const all = new Set(loadGuesses());
+    expect((await loadPastGames()).filter((g) => !all.has(g.toLowerCase())).length).toBe(0);
   });
 });

@@ -6,9 +6,12 @@ import type { Suggestion } from "./hurdle/suggest.ts";
 
 export interface HurdleReport {
   constraints: Constraints;
+  /** Words that still fit, leaving out rare ones. */
   matching: number;
   /** How many of `matching` have been an answer before. */
   usedBefore: number;
+  /** Obscure words the game accepts that also fit; not in `matching`. */
+  rare: number;
   suggestions: Suggestion[];
 }
 
@@ -64,7 +67,7 @@ export function formatReport(report: Report, format: "json" | "pretty"): string 
   }
   if (report.hurdle) {
     lines.push("");
-    lines.push(`Hurdle: ${report.hurdle.matching} candidate${report.hurdle.matching === 1 ? " remains" : "s remain"}${report.hurdle.usedBefore ? `, ${report.hurdle.usedBefore} used before` : ""}`);
+    lines.push(`Hurdle: ${report.hurdle.matching} candidate${report.hurdle.matching === 1 ? " remains" : "s remain"}${report.hurdle.usedBefore ? `, ${report.hurdle.usedBefore} used before` : ""}${report.hurdle.rare ? `, plus ${report.hurdle.rare} rare` : ""}`);
     if (report.hurdle.suggestions.length) {
       lines.push("  " + formatSuggestions(report.hurdle.suggestions));
     }
@@ -74,7 +77,7 @@ export function formatReport(report: Report, format: "json" | "pretty"): string 
 
 /** Words in rank order; a word that has been an answer before carries its last date. */
 export function formatSuggestions(suggestions: Suggestion[]): string {
-  return suggestions.map((s) => (s.lastUsed ? `${s.word} (used ${s.lastUsed})` : s.word)).join("  ");
+  return suggestions.map((s) => (s.lastUsed ? `${s.word} (used ${s.lastUsed})` : s.rare ? `${s.word} (rare)` : s.word)).join("  ");
 }
 
 export interface ErrorReport {

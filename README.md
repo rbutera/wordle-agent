@@ -86,6 +86,7 @@ Output is JSON by default. Add `--pretty` for the human view above.
                      "yellows": [ { "letter": "s", "notAt": [4] }, { "letter": "t", "notAt": [0] } ],
                      "greys": ["a", "e", "r"] },
     "matching": 30,
+    "rare": 41,                      // obscure accepted words that also fit, not in "matching"
     "usedBefore": 9,                 // how many of those have been an answer before
     "suggestions": [ { "word": "silty", "score": 137 },
                      { "word": "<a used word>", "score": 115.4, "lastUsed": "<YYYY-MM-DD>" }, /* ... */ ]
@@ -181,9 +182,12 @@ The weights are computed on each run from `data/past-answers.games.txt` (`src/hu
 | --- | --- | --- | --- |
 | `exclude` (old) | 284 of 327 | 4.04 | 39 |
 | `include` | 318 of 327 | 4.03 | 5 |
-| `weigh` (new) | 319 of 327 | 3.74 | 5 |
+| `weigh` | 319 of 327 | 3.74 | 5 |
+| `weigh`, with rare words (default) | 323 of 327 | 3.70 | 0 |
 
-The last 5 days had answers that were new and missing from the word list.
+### Rare words
+
+A few answers a year are not in `data/words.txt`. So every word the game accepts (`data/guesses.txt`) is a last resort: words outside the main list are marked `rare`, listed after every other candidate with score 0, and counted in `rare`, not `matching`. They never change the order of the other words. `exclude` leaves them out.
 
 ### Past answers
 
@@ -224,4 +228,4 @@ Anything that touches the live site is exercised manually; there is no fixture f
 
 ## License
 
-MIT. Word list from [darkermango/5-Letter-words](https://github.com/darkermango/5-Letter-words); past answers from [johnfoland/nyt-wordle-played](https://github.com/johnfoland/nyt-wordle-played) (CC0).
+MIT. Word list from [darkermango/5-Letter-words](https://github.com/darkermango/5-Letter-words); accepted guesses from [tabatkins/wordle-list](https://github.com/tabatkins/wordle-list) (MIT, see `data/guesses.LICENSE`); past answers from [johnfoland/nyt-wordle-played](https://github.com/johnfoland/nyt-wordle-played) (CC0).

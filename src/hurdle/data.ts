@@ -1,6 +1,7 @@
 // Word data. The bundled lists ship inside the binary via Bun text imports;
 // a user-local past-answers.txt (refreshed by `update-answers`) takes precedence.
 import bundledWords from "../../data/words.txt" with { type: "text" };
+import bundledGuesses from "../../data/guesses.txt" with { type: "text" };
 import bundledGames from "../../data/past-answers.games.txt" with { type: "text" };
 import bundledPastAnswers from "../../data/past-answers.txt" with { type: "text" };
 import { gamesPathFor, parseGames } from "./refresh.ts";
@@ -18,6 +19,11 @@ export function parseWordList(raw: string): string[] {
 
 export function loadWords(): string[] {
   return parseWordList(bundledWords);
+}
+
+/** Every word the game accepts as a guess. Much wider than `loadWords`, and mostly obscure. */
+export function loadGuesses(): string[] {
+  return parseWordList(bundledGuesses);
 }
 
 /**
