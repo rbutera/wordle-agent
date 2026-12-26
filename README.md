@@ -51,7 +51,7 @@ bun run build       # → dist/wordle-agent
 | `wordle-agent suggest` | Hurdle suggestions for the current board (forces Hurdle on). |
 | `wordle-agent solve --green _r___ --yellow a:not2,e --grey bcd` | Hurdle query with explicit clues. No browser. |
 | `wordle-agent screenshot [file.png]` | PNG of the current board. |
-| `wordle-agent update-answers` | Refresh the past-answers list from Rock Paper Shotgun into your data dir. |
+| `wordle-agent update-answers` | Copy the list this repo publishes into your data dir. Only puzzles whose day has finished in London are ever included. |
 | `wordle-agent config` | Print the effective config and which file it came from. |
 | `wordle-agent reset` | Delete the browser profile. Next run starts a fresh anonymous game. |
 
@@ -145,7 +145,7 @@ Config file: `~/.config/wordle-agent/config.json` (override the path with `--con
 | Setting | Env | Flag | Notes |
 | --- | --- | --- | --- |
 | `hurdle.enabled` | `WORDLE_AGENT_HURDLE` | `--no-hurdle` / `--hurdle` | On by default. |
-| `hurdle.excludePastAnswers` | `WORDLE_AGENT_EXCLUDE_PAST_ANSWERS` | `--include-past` | NYT has not repeated an answer so far, so past answers are dropped from the pool. |
+| `hurdle.excludePastAnswers` | `WORDLE_AGENT_EXCLUDE_PAST_ANSWERS` | `--include-past` | Past answers are dropped from the pool. NYT has reused some since February 2026, so if nothing matches, retry with `--include-past`. |
 | `hurdle.maxSuggestions` | `WORDLE_AGENT_MAX_SUGGESTIONS` | `--max <n>` | |
 | `hurdle.pastAnswersPath` | `WORDLE_AGENT_PAST_ANSWERS_PATH` | | Written by `update-answers`; overrides the bundled list when present. |
 | `browser.profileDir` | `WORDLE_AGENT_PROFILE_DIR` | `--profile <dir>` | Separate profiles are separate anonymous games. |
@@ -157,14 +157,20 @@ Config file: `~/.config/wordle-agent/config.json` (override the path with `--con
 
 ## Hurdle
 
-The solver is a port of `@hurdle/core` from the [Hurdle](https://github.com/rbutera/hurdle) repo (same word list, same past-answers scraper, same `solve` flag syntax), so it can ship in one dependency-free package. Two additions on top of Hurdle's filter pipeline, both derived automatically from the board:
+The solver is a port of `@hurdle/core` from the [Hurdle](https://github.com/rbutera/hurdle) repo (same word list, same past answers, same `solve` flag syntax), so it can ship in one dependency-free package. Two additions on top of Hurdle's filter pipeline, both derived automatically from the board:
 
 - **Exact counts.** When a guess shows a letter both grey and green/yellow, the answer has exactly that many copies.
 - **Count-free position exclusions.** A yellow that later turns green elsewhere keeps its "not here" information without inflating the required count.
 
 Across guesses the required count of a letter is the maximum seen in any single guess, not the sum.
 
-The bundled `data/past-answers.txt` is refreshed daily by a GitHub Actions cron (same as Hurdle). Locally, `wordle-agent update-answers` pulls the latest list into your data dir without updating the package.
+### Past answers
+
+A daily GitHub Actions job (12:20 UTC) rebuilds `data/past-answers.txt` from [johnfoland/nyt-wordle-played](https://github.com/johnfoland/nyt-wordle-played), a CC0 dataset that adds a puzzle only once its day has ended in every time zone. This job checks again: a puzzle whose day has not finished in London is dropped. `data/past-answers.meta.json` says which puzzle the list runs through.
+
+This repo's file is the one source of truth. [Hurdle](https://github.com/rbutera/hurdle) copies it, and so does `wordle-agent update-answers`, which writes to your data dir and overrides the list built into the binary.
+
+A failed refresh shows as a warning on a green run, so it does not mail anyone. To see whether the list is current, read `throughDate` in the meta file: it should be yesterday, or the day before until the daily job has run.
 
 ## How it works
 
@@ -197,4 +203,4 @@ Anything that touches the live site is exercised manually; there is no fixture f
 
 ## License
 
-MIT. Word list from [darkermango/5-Letter-words](https://github.com/darkermango/5-Letter-words); past answers from [Rock Paper Shotgun](https://www.rockpapershotgun.com/wordle-past-answers).
+MIT. Word list from [darkermango/5-Letter-words](https://github.com/darkermango/5-Letter-words); past answers from [johnfoland/nyt-wordle-played](https://github.com/johnfoland/nyt-wordle-played) (CC0).

@@ -5,7 +5,7 @@ import type { Board } from "./board.ts";
 import { WordleError, WordleSession } from "./browser/session.ts";
 import { DEFAULT_CONFIG_PATH, loadConfig, type Config } from "./config.ts";
 import { buildCandidateAnswers, loadPastAnswers, loadWords } from "./hurdle/data.ts";
-import { updatePastAnswers } from "./hurdle/scrape.ts";
+import { updatePastAnswers } from "./hurdle/refresh.ts";
 import { constraintsFromRows, suggest } from "./hurdle/suggest.ts";
 import { parseGreenFlag, parseGreyFlag, parseYellowFlag } from "./hurdle/flags.ts";
 import { buildReport, formatError, formatReport, type HurdleReport } from "./output.ts";
@@ -18,7 +18,7 @@ Usage:
   wordle-agent suggest               Hurdle suggestions for the current board
   wordle-agent solve [--green ..]    Hurdle query with explicit clues, no browser
   wordle-agent screenshot [file]     Save a PNG of the current board (default: wordle.png)
-  wordle-agent update-answers        Refresh the past-answers list from Rock Paper Shotgun
+  wordle-agent update-answers        Refresh the past-answers list (finished puzzles only)
   wordle-agent config                Print the effective config and where it came from
   wordle-agent reset                 Delete the saved browser profile (starts a fresh anonymous game)
 
@@ -142,18 +142,18 @@ export async function main(argv: string[]): Promise<number> {
       }
 
       case "update-answers": {
-        // --bundled refreshes the repo's data file (used by the CI cron);
-        // the default refreshes the user-local copy that overrides it.
+        // --bundled rebuilds the repo's data file from the source (the CI cron);
+        // the default copies the published list to the user-local override.
         const target = values.bundled
           ? path.join(import.meta.dir, "..", "data", "past-answers.txt")
           : config.hurdle.pastAnswersPath;
-        const result = await updatePastAnswers(target);
+        const result = await updatePastAnswers(target, values.bundled ? "source" : "published");
         print(
           fmt === "json"
             ? JSON.stringify({ ok: true, ...result }, null, 2)
             : result.changed
-              ? `updated ${result.outputPath}: +${result.added.length} -${result.removed.length} (${result.total} total)`
-              : `no changes (${result.total} total)`,
+              ? `updated ${result.outputPath}: +${result.added.length} -${result.removed.length} (${result.total} total, through ${result.throughDate})`
+              : `no changes (${result.total} total, through ${result.throughDate})`,
         );
         return 0;
       }

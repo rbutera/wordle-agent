@@ -5,7 +5,6 @@ import path from "node:path";
 import { configFromEnv, defaultConfig, loadConfig, mergeConfig } from "../src/config.ts";
 import { parseGreenFlag, parseGreyFlag, parseYellowFlag } from "../src/hurdle/flags.ts";
 import { buildCandidateAnswers, loadWords, parseWordList } from "../src/hurdle/data.ts";
-import { parsePastAnswersHtml } from "../src/hurdle/scrape.ts";
 
 describe("config", () => {
   it("has hurdle on by default", () => {
@@ -70,10 +69,5 @@ describe("data", () => {
   });
   it("excludes past answers from the pool", () => {
     expect(buildCandidateAnswers(["crane", "moist"], ["CRANE"])).toEqual(["moist"]);
-  });
-  it("extracts past answers from list items", async () => {
-    const html = `<ul><li>ABACK</li><li> ZESTY </li><li>Not a word</li><li>abcde</li></ul><li>QUERY</li>`;
-    expect(await parsePastAnswersHtml(html)).toEqual(["ABACK", "QUERY", "ZESTY"]);
-    await expect(parsePastAnswersHtml("<p>nothing</p>")).rejects.toThrow(/zero/);
   });
 });
